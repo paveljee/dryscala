@@ -48,9 +48,9 @@ dry="$HOME/Downloads/dryscala-dropin/bin/dryscala"
 
 Start with method and arithmetic checks. The second command includes literals. The third makes findings block compilation. Stop invoking the launcher to detach it. It selects Scala 3.3.7 and Java 21. Comparisons are limited to the current compilation.
 
-[Setup, individual exceptions, JVM and Native builds](docs/usage.md) · [Benchmark and reviewed findings](docs/benchmarks.md)
+[Setup, individual exceptions, JVM and Native builds](docs/usage.md) · [Original benchmark](docs/benchmarks.md) · [AI-written projects](docs/disclosed.md)
 
-Across eight modules (27,991 Scala lines), we judged 7 of 66 findings worth reviewing for reuse. `--methods-only` retained those 7 in 21 reports. The sum of median compile times rose 3.4%.
+We judged 7 of 66 findings worth reviewing in eight established modules and 34 of 78 in six projects with substantial AI authorship. One earlier Scalex revision accounted for 21 of those 34. Its maintainers later consolidated several of the JSON patterns DryScala flagged. The [comparison](docs/disclosed.md) separates repeated code from decisions about reuse.
 
 ## Develop
 

@@ -103,12 +103,14 @@ gh attestation verify "$dest/dryscala-$v.jar" --repo paveljee/dryscala
 
 ## Next update from a supplied package
 
+The example below starts from 2.0.0. For a repository still on 1.0.0, first apply the previously supplied 2.0.0 TGZ using the same steps and let CI publish v2.0.0. Then repeat from the updated main branch for 2.1.0. The updater and release checks expect one version step at a time. A standalone installation can use the latest archive directly.
+
 Use a trusted, complete source TGZ from the next release. Give the maintainer the current main commit and source archive when requesting an update. A full update is a snapshot. It can replace or remove project files. Review the diff carefully, especially workflow and tooling changes. The helper starts a new branch from your clean checkout and ignores packaged binaries. No incoming scripts run during application.
 
 ```bash
 git switch main
 git pull --ff-only
-./dev update ~/Downloads/dryscala-2.0.0.tgz
+./dev update ~/Downloads/dryscala-2.1.0.tgz
 git add -A
 git diff --cached --stat
 git diff --cached

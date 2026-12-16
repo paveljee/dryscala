@@ -2,6 +2,8 @@
 
 **288 Scala files, 27,991 lines, 66 findings and 7 candidates for reuse.** We compiled one published or pinned production module per repository. All selected Scala sources were compiled unchanged together within their module. We did not run entire multi-project builds, applications or upstream tests.
 
+The [follow-up on six AI-written projects](disclosed.md) includes a repeat scan of these eight modules and a comparison with and without the largest sources of warnings.
+
 ## Results
 
 | Module | Files | Lines | Plain s | v2 s | Change | v1 hits | v2 hits | Methods only | Candidates |
