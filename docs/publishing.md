@@ -80,7 +80,7 @@ Start in an empty working directory. Use a current Git, GitHub CLI, Bash and Pyt
 
 ## What CI does
 
-PRs, merge groups and pushes to main validate the version and workflow, rebuild twice, compare JARs and test on Linux x64 and macOS ARM64. Linux additionally checks Scala Native. Each platform checks an offline rebuild. Verify requires both platforms.
+PRs, merge groups and pushes to main validate the version and workflow, rebuild twice, compare JARs and test on Linux x64 and ARM64. Both platforms run Scala Native tests and check an offline rebuild. Verify requires both platforms. macOS verification is opt-in.
 
 An initial push or a main push changing VERSION starts the release job after Verify. It downloads the staged Linux artifacts, verifies their exact names and checksums, creates provenance attestations for public releases, tags the tested commit and publishes release notes from CHANGELOG.md. No repository code is checked out in the write-enabled job. Forks test without publishing unless the fork owner explicitly enables DRYSCALA_PUBLISH=true as an Actions variable.
 
@@ -144,9 +144,9 @@ If checks fail, fix the cause and rerun CI. If a fix on main kept the pending ve
 
 ## Optional macOS verification
 
-CI requires the Linux build, including Native tests, and publishes from the
-Linux artifacts. The **Verify** check gates releases. Keep it required in
-branch protection.
+CI requires Linux x64 and ARM64 builds, including Native tests. Release
+assets are staged on Linux x64. The **Verify** check gates releases.
+Keep it required in branch protection.
 
 To run additional macOS JVM checks, set the repository Actions variable
 `DRYSCALA_MACOS` to `true` under Settings → Secrets and variables → Actions
@@ -154,3 +154,16 @@ To run additional macOS JVM checks, set the repository Actions variable
 job runs independently of Verify and Release, so its failure does not block
 publication. Remove any separately required macOS status check from branch
 protection if one was configured.
+
+## Linux ARM64
+
+The required Linux ARM64 job uses GitHub's `ubuntu-24.04-arm` runner.
+On Apple Silicon, run the same checks inside an ARM64 Linux VM such as Lima
+with JDK 21, Scala CLI 1.19.0 and Clang installed.
+
+```bash
+./dev ci --native
+```
+
+Linux Native executables run inside the VM. macOS Native builds need a
+macOS host.
