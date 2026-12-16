@@ -25,7 +25,7 @@ For a rule change, add a minimal failing fixture and a passing control. Include 
 
 The test suite checks the README example and compiler messages against the running plugin. Update both when behavior changes. CI builds the plugin and uses that JAR to compile its own production sources in error mode. Intentional violations live in the separate fixtures.
 
-The [benchmark](docs/benchmarks.md) has its own pinned cache and runner. Keep historical reports tied to their tested JAR. For another measurement, record a new version, the compiler and plugin hashes, unchanged source coordinates, raw pairs and the reasoning behind each review label. Timing depends on the host, so it is not a release threshold.
+The [original](docs/benchmarks.md) and [expanded](docs/disclosed.md) benchmarks share a pinned cache and runner. Use `--suite all --scan --verify` after preparation to compare all recorded diagnostics. CI checks the records offline without downloading upstream projects. Keep historical reports tied to their tested JAR. For another measurement, record a new version, the compiler and plugin hashes, unchanged source coordinates, raw pairs and the reasoning behind each review label. Timing depends on the host, so it is not a release threshold.
 
 ## Pull requests
 

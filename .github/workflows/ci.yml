@@ -78,10 +78,10 @@ jobs:
       fail-fast: false
       matrix:
         include:
+          - platform: Linux ARM64
+            runner: ubuntu-24.04-arm
           - platform: Linux x64
             runner: ubuntu-24.04
-          - platform: macOS ARM64
-            runner: macos-15
     steps:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
         with:
@@ -94,6 +94,9 @@ jobs:
         with:
           version: '2026.10.4'
           cache: false
+      - name: Confirm Linux ARM64 architecture
+        if: matrix.runner == 'ubuntu-24.04-arm'
+        run: test "$(uname -m)" = aarch64
       - name: Test compiler and integrations
         run: |
           if [[ "$RUNNER_OS" == Linux ]]; then
@@ -106,7 +109,7 @@ jobs:
           ./dev --offline build
           cmp lib/dryscala.jar "dist/dryscala-$(cat VERSION).jar"
       - name: Verify Linux-built release files
-        if: runner.os == 'Linux'
+        if: matrix.runner == 'ubuntu-24.04'
         run: |
           version=$(cat VERSION)
           cd dist
@@ -115,7 +118,7 @@ jobs:
             test -s "$asset"
           done
       - name: Extract the selected changelog entry
-        if: runner.os == 'Linux' && needs.plan.outputs.publish == 'true'
+        if: matrix.runner == 'ubuntu-24.04' && needs.plan.outputs.publish == 'true'
         run: |
           awk -v heading="## [$(cat VERSION)]" '
             /^## / { include = $0 == heading; next }
@@ -123,7 +126,7 @@ jobs:
           ' CHANGELOG.md > dist/notes.md
           grep -q '[^[:space:]]' dist/notes.md
       - name: Stage release files
-        if: runner.os == 'Linux' && needs.plan.outputs.publish == 'true'
+        if: matrix.runner == 'ubuntu-24.04' && needs.plan.outputs.publish == 'true'
         uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
         with:
           name: release-${{ github.run_id }}
@@ -136,6 +139,29 @@ jobs:
           retention-days: 7
           compression-level: 0
           overwrite: true
+
+  # Enable with the repository variable DRYSCALA_MACOS=true.
+  # This job is independent of Verify and Release.
+  macos:
+    name: macOS ARM64 (optional)
+    if: vars.DRYSCALA_MACOS == 'true'
+    needs: plan
+    runs-on: macos-15
+    continue-on-error: true
+    timeout-minutes: 30
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+      - uses: actions/setup-java@d1374f8ac74474200d16ef8ecee22c7ae7a51880 # v6.3.0
+        with:
+          distribution: temurin
+          java-version: '21'
+      - uses: jdx/mise-action@409a78585f16b1cb5a75497118d8054c35839b01 # v5.6.2
+        with:
+          version: '2026.10.4'
+          cache: false
+      - run: ./dev ci
 
   # Keep this single required check stable when the platform matrix changes.
   verify:

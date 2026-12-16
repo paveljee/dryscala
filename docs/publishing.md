@@ -80,7 +80,7 @@ Start in an empty working directory. Use a current Git, GitHub CLI, Bash and Pyt
 
 ## What CI does
 
-PRs, merge groups and pushes to main validate the version and workflow, rebuild twice, compare JARs and test on Linux x64 and macOS ARM64. Linux additionally checks Scala Native. Each platform checks an offline rebuild. Verify requires both platforms.
+PRs, merge groups and pushes to main validate the version and workflow, rebuild twice, compare JARs and test on Linux x64 and ARM64. Both platforms run Scala Native tests and check an offline rebuild. Verify requires both platforms. macOS verification is opt-in.
 
 An initial push or a main push changing VERSION starts the release job after Verify. It downloads the staged Linux artifacts, verifies their exact names and checksums, creates provenance attestations for public releases, tags the tested commit and publishes release notes from CHANGELOG.md. No repository code is checked out in the write-enabled job. Forks test without publishing unless the fork owner explicitly enables DRYSCALA_PUBLISH=true as an Actions variable.
 
@@ -103,12 +103,14 @@ gh attestation verify "$dest/dryscala-$v.jar" --repo paveljee/dryscala
 
 ## Next update from a supplied package
 
+The example below starts from 2.0.0. For a repository still on 1.0.0, first apply the previously supplied 2.0.0 TGZ using the same steps and let CI publish v2.0.0. Then repeat from the updated main branch for 2.1.0. The updater and release checks expect one version step at a time. A standalone installation can use the latest archive directly.
+
 Use a trusted, complete source TGZ from the next release. Give the maintainer the current main commit and source archive when requesting an update. A full update is a snapshot. It can replace or remove project files. Review the diff carefully, especially workflow and tooling changes. The helper starts a new branch from your clean checkout and ignores packaged binaries. No incoming scripts run during application.
 
 ```bash
 git switch main
 git pull --ff-only
-./dev update ~/Downloads/dryscala-2.0.0.tgz
+./dev update ~/Downloads/dryscala-2.1.0.tgz
 git add -A
 git diff --cached --stat
 git diff --cached
@@ -139,3 +141,29 @@ Maintainers classify compatibility. CI validates stable X.Y.Z syntax, the matchi
 ## Recovery
 
 If checks fail, fix the cause and rerun CI. If a fix on main kept the pending version unchanged, use Actions → CI → Run workflow on main or `gh workflow run ci.yml --ref main`. An existing published release is never replaced. If a draft remains, inspect its assets and tag before removing an incomplete draft. If an existing tag points at a different commit, preserve it and choose a new version. Do not move published tags. For branch rule, token or organization restrictions, inspect the failed step and grant only the required access.
+
+## Optional macOS verification
+
+CI requires Linux x64 and ARM64 builds, including Native tests. Release
+assets are staged on Linux x64. The **Verify** check gates releases.
+Keep it required in branch protection.
+
+To run additional macOS JVM checks, set the repository Actions variable
+`DRYSCALA_MACOS` to `true` under Settings → Secrets and variables → Actions
+→ Variables. Remove it or set it to `false` to disable the job. The optional
+job runs independently of Verify and Release, so its failure does not block
+publication. Remove any separately required macOS status check from branch
+protection if one was configured.
+
+## Linux ARM64
+
+The required Linux ARM64 job uses GitHub's `ubuntu-24.04-arm` runner.
+On Apple Silicon, run the same checks inside an ARM64 Linux VM such as Lima
+with JDK 21, Scala CLI 1.19.0 and Clang installed.
+
+```bash
+./dev ci --native
+```
+
+Linux Native executables run inside the VM. macOS Native builds need a
+macOS host.

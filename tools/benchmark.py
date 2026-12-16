@@ -1,5 +1,6 @@
 """Cold JVM, clean Scala compilations. Run --prepare once before timing offline."""
 import argparse
+from graphlib import TopologicalSorter
 import json
 import os
 from pathlib import Path
@@ -14,12 +15,12 @@ from time import perf_counter_ns
 import urllib.request
 import zipfile
 
+from samples import GITHUB, LIBRARIES
 from dev import JAR, ROOT, sha, version as release
 from toolchain import JVM, SCALA
 
 HOME = Path(os.environ.get("DRYSCALA_HOME", ROOT / ".dryscala-local")).expanduser().resolve()
 CACHE = HOME / "benchmark"
-MUNIT = "bdba0b423fb14583152f7a261ec49ff2c1a399e9"
 # The two Scala libraries come first. Compiler-only JARs stay off the user classpath.
 COMPILER = [
     ("org.scala-lang", "scala3-library_3", SCALA, "a16e046f4a9df9e0d0e0bc54bf6298c94d7d867457f7b3b68291a88c568b92d0"),
@@ -90,18 +91,34 @@ def findings(log):
     return result
 
 
-def sources(archive):
-    if archive.endswith(".tgz"):
-        prefix = f"munit-{MUNIT}/munit-diff/shared/src/main/scala/"
+ORIGINAL = [m[1] for m in MODULES] + ["munit-diff"]
+DISCLOSED = [key for key in GITHUB if key not in ORIGINAL]
+
+
+def sources(archive, module):
+    if module in GITHUB:
+        spec = GITHUB[module]
+        prefix = f"{spec.source.prefix}/{spec.root}"
+        data = {}
         with tarfile.open(archive, "r:gz") as src:
-            return {f.name[len(prefix):]: src.extractfile(f).read() for f in src
-                    if f.isfile() and f.name.startswith(prefix) and f.name.endswith(".scala")}
+            for entry in src:
+                if not (entry.isfile() and entry.name.startswith(prefix) and entry.name.endswith(".scala")):
+                    continue
+                name = entry.name[len(prefix):]
+                if not spec.root and ("/" in name or name.endswith(".test.scala")):
+                    continue
+                if name in data:
+                    raise SystemExit(f"Duplicate path in {module}: {name}")
+                data[name] = src.extractfile(entry).read()
+        if len(data) != spec.count:
+            raise SystemExit(f"Unexpected source count for {module}: {len(data)}")
+        return data
     with zipfile.ZipFile(archive) as src:
         return {n: src.read(n) for n in src.namelist() if n.endswith((".scala", ".java"))}
 
 
-def measure(archive, compiler, classpath, env, version, jar, scan, literals):
-    data = sources(archive)
+def measure(module, archive, compiler, classpath, env, version, jar, scan, literals, dependency=None):
+    data = sources(archive, module)
     with tempfile.TemporaryDirectory() as scratch:
         files = sorted(data)
         scala = [f for f in files if f.endswith(".scala")]
@@ -113,11 +130,16 @@ def measure(archive, compiler, classpath, env, version, jar, scan, literals):
                 raise SystemExit(f"Invalid path in pinned archive: {name}")
             path.parent.mkdir(parents=True, exist_ok=True)
             path.write_bytes(data[name])
-        print(f"{Path(archive).name} ({len(files)} files)", file=sys.stderr, flush=True)
+        print(f"{module} ({len(files)} files)", file=sys.stderr, flush=True)
         base = ["java", "-XX:ActiveProcessorCount=3", "-Xmx2g", "-cp", os.pathsep.join(compiler),
                 "dotty.tools.dotc.Main", "-color:never", "-classpath", os.pathsep.join(classpath)]
-        if Path(archive).name.startswith("core_3-"):
+        if module == "core_3":
             base.append("-Ykind-projector")  # sttp client4 core
+        if dependency is not None:
+            # Downstream modules see compiled classes, never other modules' source trees.
+            subprocess.run(base + ["-d", str(dependency)] + files, cwd=scratch, env=env,
+                           stdout=sys.stderr, check=True)
+            return
         plugin = [f"-Xplugin:{jar}", "-Xplugin-require:dryscala",
                   "-P:dryscala:status", f"-P:dryscala:literals={literals}"]
         expected = None
@@ -160,30 +182,68 @@ def measure(archive, compiler, classpath, env, version, jar, scan, literals):
                     overhead_percent=round(100 * (checked / plain - 1), 2), findings=expected)
 
 
+def plan(selected):
+    """Build each prerequisite once even if multiple roots share it."""
+    graph = {key: spec.requires for key, spec in GITHUB.items()}
+    required = set()
+    order = tuple(TopologicalSorter(graph).static_order())
+    for key in reversed(order):
+        if key in selected or key in required:
+            required.update(graph[key])
+    return [k for k in order if k in selected or k in required], required
+
+
+def record(name):
+    raw = (ROOT / "docs" / f"{name}-runs.md").read_text(encoding="utf-8")
+    return json.loads(raw.split("```json\n", 1)[1].split("\n```", 1)[0])
+
+
+def compare(results, methods_only=False):
+    """Compare exact reported locations and messages. Wall times vary by host."""
+    expected = {**record("benchmark")["modules"], **record("disclosed")["modules"]}
+    if not results:
+        raise SystemExit("Nothing to compare")
+    for key, row in results.items():
+        ref = expected[key]
+        if any(row[field] != ref[field] for field in ("files", "lines")):
+            raise SystemExit(f"Source counts differ for {key}")
+        messages = [m for m in ref["findings"] if not methods_only or "[DRY1" not in m]
+        if messages != row["findings"]:
+            raise SystemExit(f"Diagnostics differ for {key}. Rerun without --verify to inspect the JSON.")
+
+
 def main():
     parser = argparse.ArgumentParser(description=__doc__)
     parser.add_argument("--prepare", action="store_true", help="Download missing inputs, verify and exit")
-    parser.add_argument("--module", action="append", choices=[m[1] for m in MODULES] + ["munit-diff"])
+    choose = parser.add_mutually_exclusive_group()
+    choose.add_argument("--suite", choices=["original", "disclosed", "all"], default="original",
+                        help="Default: original eight. Use disclosed for the new sample or all for both.")
+    choose.add_argument("--module", action="append", choices=ORIGINAL + DISCLOSED)
     parser.add_argument("--plugin", type=Path, default=JAR)
     parser.add_argument("--scan", action="store_true", help="One plugin pass per module, no timing results")
     parser.add_argument("--methods-only", action="store_true", help="Skip literal checks in --scan")
+    parser.add_argument("--verify", action="store_true", help="Require agreement with published findings")
     args = parser.parse_args()
+    if args.prepare and args.verify:
+        parser.error("Run --verify after --prepare")
     if args.methods_only and not args.scan:
         parser.error("--methods-only requires --scan")
     literals = "off" if args.methods_only else "reuse"
     plugin = args.plugin.resolve()
     compiler = [artifact(spec, args.prepare) for spec in COMPILER]
+    selected = args.module or {"original": ORIGINAL, "disclosed": DISCLOSED,
+                               "all": ORIGINAL + DISCLOSED}[args.suite]
+    order, required = plan(selected)
     modules = {}
     for spec in MODULES:
-        if args.module and spec[1] not in args.module:
-            continue
-        deps = [artifact(dep, args.prepare) for dep in DEPENDENCIES.get(spec[1], [])]
-        modules[artifact(spec, args.prepare, sources=True)] = compiler[:2] + deps
-    if not args.module or "munit-diff" in args.module:
-        munit = verified(f"https://codeload.github.com/scalameta/munit/tar.gz/{MUNIT}",
-                         "05dd3f2f1ebbb6f6d8138f8c1cd19300462c40635f4e52dcfbeaeae6c3c83858",
-                         args.prepare, f"munit-{MUNIT}.tgz")
-        modules[munit] = compiler[:2]
+        if spec[1] in selected:
+            deps = [artifact(dep, args.prepare) for dep in DEPENDENCIES.get(spec[1], [])]
+            modules[spec[1]] = artifact(spec, args.prepare, sources=True), compiler[:2] + deps
+    for key in order:
+        src = GITHUB[key].source
+        path = verified(src.url, src.digest, args.prepare, src.prefix + ".tgz")
+        deps = [artifact(dep, args.prepare) for dep in LIBRARIES.get(src, [])]
+        modules[key] = path, compiler[:2] + deps
     if args.prepare:
         print(f"Verified benchmark inputs in {CACHE}")
         return
@@ -202,10 +262,26 @@ def main():
             raise SystemExit("Expected a versioned DryScala plugin")
         version = value[1]
     digest = sha(plugin.read_bytes())
-    results = {Path(f).name: measure(f, compiler, libs, env, version, plugin, args.scan, literals)
-               for f, libs in modules.items()}
+    results = {}
+    with tempfile.TemporaryDirectory() as temp:
+        built = {}
+        for key, (path, libs) in modules.items():
+            spec = GITHUB.get(key)
+            prerequisites = [built[name] for name in spec.requires] if spec else []
+            options = (key, path, compiler, prerequisites + libs, env, version, plugin, args.scan, literals)
+            if key in selected:
+                label = key if key in DISCLOSED else Path(path).name
+                results[label] = measure(*options)
+            if key in required:
+                output = Path(temp).resolve() / key
+                output.mkdir()
+                measure(*options, dependency=output)
+                built[key] = str(output)
     if digest != sha(plugin.read_bytes()):
         raise SystemExit("Plugin changed during benchmark")
+    if args.verify:
+        compare(results, args.methods_only)
+        print(f"Verified {len(results)} modules against recorded findings", file=sys.stderr)
     print(json.dumps(dict(java=java.splitlines(), os=platform.system(), arch=platform.machine(),
                           scala=SCALA, dryscala=version, sha256=digest, modules=results), indent=2))
 

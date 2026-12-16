@@ -1,5 +1,15 @@
 # Changelog
 
+## [2.1.0]
+
+- Require Linux x64 and ARM64 verification, including Native tests. Stage release assets on x64. macOS verification remains opt-in through the `DRYSCALA_MACOS` repository variable.
+
+- Add `--suite disclosed` and `--suite all` to the benchmark runner. Compile dependent modules separately. Use `--verify` to check counts and ordered findings against the published records.
+- Reproduce all 66 original findings and add 10 production roots from six projects with maintainer disclosures. We judged 34 of 78 new findings worth reviewing. An earlier Scalex revision supplied 21. Among the three projects explicitly described as vibe-coded, 4 of 7 findings warranted review.
+- Leave detection and blocking policies unchanged. Methods-only mode missed six useful literal matches in this sample.
+
+See the [comparison, project scopes and review decisions](https://github.com/paveljee/dryscala/blob/v2.1.0/docs/disclosed.md) and [raw measurements](https://github.com/paveljee/dryscala/blob/v2.1.0/docs/disclosed-runs.md).
+
 ## [2.0.0]
 
 **Upgrade note** — Use `warn` before enabling the blocking policy. The expanded arithmetic checks and reporting fix can reject code accepted in 1.0.0. This is a major release under the project's compatibility policy.
