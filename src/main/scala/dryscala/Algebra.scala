@@ -74,6 +74,27 @@ object Algebra {
       op.name.toString
     }
 
+    // Require the real companion on a direct package path. Never treat an
+    // effectful expression returning Int.type, or a same-named field, as pure.
+    private def directModule(t: tpd.Tree): Boolean = t match {
+      case _: tpd.Ident => true
+      case s: tpd.Select => s.qualifier.symbol.is(Package) && directModule(s.qualifier)
+      case _ => false
+    }
+
+    private def bound(s: tpd.Select): Expr = {
+      val module = if (width == java.lang.Integer.SIZE) defn.IntClass.companionModule
+                   else defn.LongClass.companionModule
+      if (s.qualifier.symbol != module || !directModule(s.qualifier) ||
+          s.symbol.owner != module.moduleClass) throw Unsupported
+      val min = -1L << (width - 1)
+      s.symbol.name.toString match {
+        case "MinValue" => Lit(min)
+        case "MaxValue" => Lit(~min)
+        case _ => throw Unsupported
+      }
+    }
+
     private def number(t: tpd.Tree, depth: Int): Expr = {
       visit(depth)
       numeric(t.tpe)
@@ -89,6 +110,7 @@ object Algebra {
         case tpd.Block(stats, value) =>
           locals(stats, depth + 1)
           number(value, depth + 1)
+        case s: tpd.Select if s.qualifier.symbol.is(Module) => bound(s)
         case s: tpd.Select =>
           primitive(s) match {
             case "unary_+" => number(s.qualifier, depth + 1)

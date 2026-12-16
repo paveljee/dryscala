@@ -1,5 +1,7 @@
 """Run release and Git update exercises on disposable checkouts."""
 import io
+import json
+from statistics import median
 import os
 from pathlib import Path
 import subprocess
@@ -28,6 +30,29 @@ class Releases(unittest.TestCase):
         with tarfile.open(DIST/names[2]) as tar:
             self.assertEqual(tar.extractfile("dryscala-dropin/lib/dryscala.jar").read(), dev.JAR.read_bytes())
             self.assertEqual(tar.getmember("dryscala-dropin/bin/dryscala").mode, 0o755)
+
+    def test_benchmark_record(self):
+        # Validate committed evidence offline. Timings themselves are host-specific.
+        report = (dev.ROOT / "docs/benchmarks.md").read_text()
+        raw = (dev.ROOT / "docs/benchmark-runs.md").read_text()
+        data = json.loads(raw.split("```json\n", 1)[1].split("\n```", 1)[0])
+        self.assertRegex(data["sha256"], r"^[0-9a-f]{64}$")
+        self.assertEqual(len(data["modules"]), 8)
+        for mod in data["modules"].values():
+            pairs = mod["pairs_ms"]
+            self.assertEqual(len(pairs), 4)
+            for mode in ["plain", "dryscala"]:
+                self.assertAlmostEqual(median(pair[mode] for pair in pairs), mod[mode + "_median_ms"])
+            delta = 100 * (mod["dryscala_median_ms"] / mod["plain_median_ms"] - 1)
+            self.assertEqual(round(delta, 2), mod["overhead_percent"])
+            findings = mod["findings"]
+            for location in mod["candidate_locations"]:
+                self.assertEqual(sum(location + ":" in f.split()[0] for f in findings), 1)
+            self.assertEqual(sum("[DRY1" not in f for f in findings), mod["methods_only_count"])
+            self.assertIn(f'| {mod["files"]} | {mod["lines"]:,} | '
+                          f'{mod["plain_median_ms"]/1000:.2f} | {mod["dryscala_median_ms"]/1000:.2f} | '
+                          f'{mod["overhead_percent"]:+.1f}% | {mod["v1_count"]} | {len(findings)} | '
+                          f'{mod["methods_only_count"]} | {len(mod["candidate_locations"])} |', report)
 
     def test_bad_archives(self):
         with tempfile.TemporaryDirectory() as td:

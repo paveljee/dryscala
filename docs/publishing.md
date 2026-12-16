@@ -2,6 +2,10 @@
 
 This is the upstream maintainer's guide. A contributor needs only the [development instructions](../CONTRIBUTING.md). The two administration commands use your GitHub CLI login. They do not store credentials or create a personal access token in the repository.
 
+## Updating the existing repository
+
+For a supplied full release TGZ, skip initial setup and [apply the update](#next-update-from-a-supplied-package). The version in the command must match your downloaded file. Review the source diff and the benchmark evidence before merging. The first-time setup below records the original 1.0.0 launch.
+
 ## First public release
 
 Start in an empty working directory. Use a current Git, GitHub CLI, Bash and Python 3.9 or later. On macOS, Homebrew users can install the developer tools with `brew install git gh python mise`. For Native, install Xcode Command Line Tools with `xcode-select --install` if needed. Linux Native builds need Clang, a linker and development headers. A standalone Scala CLI works in place of mise.
@@ -104,11 +108,13 @@ Use a trusted, complete source TGZ from the next release. Give the maintainer th
 ```bash
 git switch main
 git pull --ff-only
-./dev update ~/Downloads/dryscala-1.0.1.tgz
+./dev update ~/Downloads/dryscala-2.0.0.tgz
 git add -A
 git diff --cached --stat
 git diff --cached
 ```
+
+Run `mise run ci` or `./dev ci --native` for a local check. The update helper ignores the incoming binaries. Rebuild before calling `bin/dryscala` in the updated checkout.
 
 After review, commit and open the pull request.
 

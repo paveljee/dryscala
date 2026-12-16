@@ -32,8 +32,14 @@ def test(dev, native):
         probe("controls", "negative")
         probe("effects", "effects", "211")
         probe("branches", "branch", "201")
-        probe("simple", "simple", "201 201 201 201 201")
-        probe("literals", "strict", "101 102 103 104 105", ["literals=strict"])
+        probe("simple", "simple", "201 201 201 201")
+        probe("trivial copies", "trivial")
+        # These two files have overlapping offsets. Every match must be reported.
+        probe("full scan", "simple trivial", " ".join(["201"] * 9), ["trivial=include"])
+        probe("bounds", "bounds", "305 305 305 305", ["proof=limits.Limits"])
+        probe("lookalikes and effects", "shadow")
+        # Two invalid declarations also contain separate unregistered literals.
+        probe("literals", "strict", "101 101 101 102 103 104 105", ["literals=strict"])
         probe("scope", "proof", "301 302 305", ["proof=demo.Proof"], 1)
         probe("missing scope", "negative/Controls.scala", "303", ["proof=absent", "error"], 1)
         probe("bad option", "clean/Use.scala copy/Library.scala", "001", ["literals=invalid"], 1)
@@ -58,6 +64,7 @@ def test(dev, native):
             dest.write_bytes(data)
         cli = ["bash", str(tool / "bin/dryscala")]
         dev.execute([*cli, "version"], app, contains=f"DryScala {v}")
+        review(dev, app, cli)
         source = app / "main.scala"
         source.write_text('@main def main(args: String*) = println(args.mkString("|"))\n')
         dev.execute([*cli, "jvm", ".", "--", "two words", "--server=true"], app, contains="two words|--server=true")
@@ -77,3 +84,45 @@ object Prices:
         (tool / "lib/dryscala.jar").write_bytes(b"broken")
         dev.execute([*cli, "check", "."], app, expect=2, contains="checksum mismatch")
         print("PASS CLI, checksum, warning and blocking modes" + (" including Native" if native else ""), flush=True)
+
+
+def review(dev, app, cli):
+    example = dev.ROOT / "examples/arithmetic/Arithmetic.scala"
+    shutil.copyfile(example, app / example.name)
+    readme = (dev.ROOT / "README.md").read_text()
+    dev.require(example.read_text() in readme, "README example differs from the tested source")
+    text = dev.execute([*cli, "warn", "--ids", example.name], app)
+    diagnostics = re.findall(r"(\[DRY[0-9]{3}\] .+?) \[allow=", text)
+    dev.require(len(diagnostics) == 2 and "\n".join(diagnostics) in readme, text)
+    tokens = re.findall(r"\[allow=(DRY\d{3}-[0-9a-f]{32})\]", text)
+    dev.require([t[:6] for t in tokens] == ["DRY301", "DRY305"], text)
+    first, second = ["--allow=" + token for token in tokens]
+    check = [*cli, "check"]
+    remaining = dev.execute([*check, first, example.name], app, expect=1, contains="[DRY305]")
+    dev.require("[DRY301]" not in remaining, remaining)
+    dev.execute([*check, first, second, example.name], app, contains="DryScala accepted")
+    dev.execute([*check, first, first, example.name], app, expect=2, contains="Duplicate --allow")
+    dev.execute([*check, "--allow=all", example.name], app, expect=2)
+    path = app / example.name
+    path.write_text(path.read_text().replace("expanded", "renamed"))
+    dev.execute([*check, first, example.name], app, expect=1, contains="[DRY001]")
+    path.write_text("object Config { val Timeout = 4242 }\ndef waitTime = 4242\n")
+    dev.execute([*check, example.name], app, expect=1, contains="[DRY101]")
+    dev.execute([*check, "--methods-only", example.name], app, contains="active on")
+    path.unlink()
+    # Two same-named files in different packages have the same literal at
+    # the same position. A token captured in isolation must not silence both.
+    values = app / "Values.scala"
+    values.write_text("package limits\nobject Values { val Timeout = 4242 }\n")
+    for package in ["one", "two"]:
+        (app / package).mkdir()
+        (app / package / "Same.scala").write_text(
+            f"package {package}\nclass Local {{ val number = 4242 }}\n")
+    single = dev.execute([*cli, "warn", "--ids", values.name, "one"], app, contains="[DRY101]")
+    token = re.search(r"allow=(DRY101-[0-9a-f]+)", single)
+    dev.require(token, single)
+    dev.execute([*check, "--allow=" + token[1], "."], app, expect=1, contains="[DRY001]")
+    for package in ["one", "two"]:
+        shutil.rmtree(app / package)
+    values.unlink()
+    print("PASS arithmetic example, narrow exceptions and methods-only mode", flush=True)

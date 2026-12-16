@@ -44,3 +44,7 @@ For a snapshot with mise, the helper links the relocated Scala CLI to the archiv
 ```
 
 Unset any previous `DRYSCALA_HOME` override before running these commands. The second command runs the full suite including Native. Without mise, use `./dev --offline ci --native`. Scala CLI’s experimental offline flag disables dependency downloads. Other programs retain their normal network access. Test the restored kit before archiving it. If a dependency is missing, repeat warm-up and freeze on a connected host.
+
+## Optional external benchmarks
+
+The [benchmark runner](benchmarks.md) uses separate pinned inputs. After running `python3 tools/benchmark.py --prepare`, archive `.dryscala-local/benchmark/` separately along with a compatible JDK 21. Restore the directory under the same cache root or under `$DRYSCALA_HOME`. The runner checks each SHA-256 digest on every run.

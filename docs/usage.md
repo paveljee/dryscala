@@ -2,6 +2,10 @@
 
 DryScala is a compiler plugin for **Scala 3.3.7**. It runs after type checking and before code generation. The wrapper selects Scala 3.3.7 and Java 21 even if project directives request another version. Check compatibility before adopting it. No service or runtime library is needed.
 
+## Upgrade from 1.0.0
+
+Run `warn` first. Version 2 recognizes direct Scala `Int` and `Long` MinValue and MaxValue references in arithmetic proofs. This can turn previously clean builds into failures. Default structural checks now skip generated default argument getters and some trivial bodies, including empty Unit implementations, literal booleans and identity methods. Add `--include-trivial` to review those too. Neither mode turns a typed match into a guarantee that replacing code preserves behavior.
+
 ## Try it without changing a project
 
 Download the drop-in archive and SHA256SUMS from the same release. In that directory, verify just the archive before extracting. For Linux you can replace `shasum -a 256` with `sha256sum`.
@@ -30,6 +34,24 @@ For a project using mise, prefix the commands with `mise exec --`. Use `.` for c
 - `DRYSCALA_OFFLINE=1` selects offline resolution. Warm the dependencies in that same environment first.
 
 Stop invoking the launcher to remove the integration. No sources or build definitions are edited. Scala CLI may create its usual build caches. Running a different compiler command can bypass these checks. Use a required CI job for enforcement.
+
+## Accept one intentional match
+
+Review options go **immediately after the command**, before inputs. Use the same files for both runs. For example, in a checkout of this release with the plugin built, run
+
+```bash
+bin/dryscala warn --ids examples/arithmetic/Arithmetic.scala
+```
+
+Each eligible finding includes `[allow=DRY…]`. Copy just the token after `allow=`. With `token` set to the value for the square match, this command still rejects the constant result.
+
+```bash
+bin/dryscala check --allow="$token" examples/arithmetic/Arithmetic.scala
+```
+
+Repeat `--allow=TOKEN` as needed. Commit each exception with a reason in the build configuration. The compiler reports accepted tokens. A token uses the diagnostic, message, file basename, line, column, source line and matched text. It includes a 128-bit SHA-256 prefix. Moving or editing code can invalidate it. Review again when a token goes stale. Ambiguous tokens, duplicate options and unused exceptions fail compilation. Identical locations in same-named files can be ambiguous. Configuration and proof failures cannot be waived. Use full clean compilations with exceptions because incremental builds may omit the matching source.
+
+`--methods-only` skips the entire literal checker for codebases with many independent numeric constants. It keeps structural, embedded-expression and arithmetic diagnostics. `--include-trivial` enables the broader structural scan. The corresponding compiler options are `-P:dryscala:literals=off`, `-P:dryscala:trivial=include`, `-P:dryscala:ids` and `-P:dryscala:allow=TOKEN`. Choose one literals option. The wrapper supplies it for you.
 
 ## Vendor the plugin and reuse an existing mise task
 
@@ -81,7 +103,7 @@ Use a clean compile. Remove the options and JAR to detach. The sbt snippet is an
 
 | Code | What to review |
 |---|---|
-| DRY001 | Invalid or duplicate option |
+| DRY001 | Invalid option or rejected exception |
 | DRY101, DRY104 | A literal matches an eligible named value or another constant |
 | DRY102, DRY103, DRY105 | Registry and literal rules in strict mode |
 | DRY201 | Matching typed bodies after accounting for local and parameter names |

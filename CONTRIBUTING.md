@@ -21,6 +21,12 @@ Use `./dev ci` when working without a Native toolchain. The full gate also packa
 
 For a rule change, add a minimal failing fixture and a passing control. Include expected diagnostic codes and a safe fix. Preserve symbol binding, overflow, evaluation order and effects. Do not promote a structural match to a claim about behavior without a proof. Keep the top-level README short and update the detailed docs alongside any behavior change.
 
+## Evidence
+
+The test suite checks the README example and compiler messages against the running plugin. Update both when behavior changes. CI builds the plugin and uses that JAR to compile its own production sources in error mode. Intentional violations live in the separate fixtures.
+
+The [benchmark](docs/benchmarks.md) has its own pinned cache and runner. Keep historical reports tied to their tested JAR. For another measurement, record a new version, the compiler and plugin hashes, unchanged source coordinates, raw pairs and the reasoning behind each review label. Timing depends on the host, so it is not a release threshold.
+
 ## Pull requests
 
 Explain the change, its trade-offs, relevant tests and compatibility. Never commit dependency caches, generated binaries, credentials or private code. Maintainers handle release increments. The [publishing guide](docs/publishing.md) defines the public compatibility boundary. Contributions are under the project's [Apache-2.0 license](LICENSE).

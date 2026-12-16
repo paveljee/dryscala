@@ -5,6 +5,7 @@ import dotty.tools.dotc.ast.tpd.*
 import dotty.tools.dotc.core.Contexts.*
 import dotty.tools.dotc.core.Flags.*
 import dotty.tools.dotc.core.Symbols.*
+import dotty.tools.dotc.core.NameKinds.DefaultGetterName
 import dotty.tools.dotc.core.Types.*
 import scala.collection.mutable
 
@@ -55,14 +56,22 @@ private object Duplicates {
     case _ => false
   }
 
-  def check(units: List[CompilationUnit], proofs: List[String], emit: Emit)(using Context): Unit = {
+  // Match useful work by default. Leave constant strings, numeric literals
+  // and computed results visible. Algebraic proofs use a separate index.
+  private def trivial(d: DefDef)(using Context): Boolean = d.rhs match {
+    case Literal(c) => c.value == () || c.value.isInstanceOf[Boolean]
+    case i: Ident => params(d).contains(i.symbol) || !i.symbol.is(Method)
+    case _ => false
+  }
+
+  def check(units: List[CompilationUnit], proofs: List[String], includeTrivial: Boolean, emit: Emit)(using Context): Unit = {
     val found = mutable.ArrayBuffer.empty[DefDef]
     val roots = mutable.ArrayBuffer.empty[ValDef]
     for (unit <- units) {
       val scan = new TreeTraverser {
         def traverse(t: Tree)(using Context): Unit = {
           t match {
-            case d: DefDef if source(d) => found += d
+            case d: DefDef if source(d) && (includeTrivial || !d.name.is(DefaultGetterName)) => found += d
             case v: ValDef if v.span.exists && v.span.isSourceDerived && !v.rhs.isEmpty &&
                 !v.symbol.isOneOf(Synthetic | Param | Module) && v.symbol.owner.isClass => roots += v
             case _ => ()
@@ -88,9 +97,13 @@ private object Duplicates {
       if (scopes.nonEmpty && algebra.isEmpty)
         emit("DRY302",s"Cannot establish an arithmetic key for ${label(d.symbol)} in the requested proof scope.",d)
       if (ok) {
-        val key = if (!d.symbol.isAnonymousFunction || material(d.rhs)) Structure.method(d) else None
+        val key =
+          if (d.symbol.isAnonymousFunction && !material(d.rhs)) None
+          else if (!includeTrivial && trivial(d)) None
+          else Structure.method(d)
         val same = key.flatMap(shapes.get)
         val equiv = algebra.filter(_.constant.isEmpty).flatMap(a => maths.get(a.key))
+          .filterNot(first => !includeTrivial && trivial(d) && trivial(first))
         same.orElse(equiv) match {
           case Some(first) =>
             duplicates += d.symbol
@@ -148,7 +161,9 @@ private object Duplicates {
               case Some((d,inputs)) =>
                 val map = Structure.open(d.rhs).get.inputs.zip(inputs).toMap
                 val arguments = params(d).map(p => map(p).name.toString).mkString(", ")
-                emit("DRY211",s"Embedded calculation matches ${reference(d)}. Review ${label(d.symbol)}($arguments).",t)
+                val callee = if (owner.ownersIterator.exists(_ == d.symbol.owner))
+                  d.symbol.effectiveName.toString else label(d.symbol)
+                emit("DRY211",s"Embedded calculation matches ${reference(d)}. Review $callee($arguments).",t)
               case _ => traverseChildren(t)
             }
           }

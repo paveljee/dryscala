@@ -21,6 +21,7 @@ private final class Check(options: List[String]) extends PluginPhase {
 
   override def runOn(units: List[CompilationUnit])(using Context): List[CompilationUnit] = {
     val opts = mutable.Map.empty[String,String]
+    val allowed = mutable.LinkedHashSet.empty[String]
     val proofs = mutable.LinkedHashSet.empty[String]
     var valid = true
     def invalid(s: String): Unit = {
@@ -35,13 +36,15 @@ private final class Check(options: List[String]) extends PluginPhase {
       val key = entry.head
       val v = if (entry.length == 2) entry(1) else ""
       val known = key match {
-        case "error" | "status" => entry.length == 1
+        case "error" | "status" | "ids" => entry.length == 1
         case "literals" => Set("reuse","strict","off")(v)
+        case "trivial" => v == "include"
+        case "allow" => v.matches("DRY[0-9]{3}-[a-f0-9]{32}") && allowed.add(v)
         case "registry" => qualified(v)
         case "proof" => qualified(v) && proofs.add(v)
         case _ => false
       }
-      if (!known || (key != "proof" && opts.contains(key))) invalid(opt)
+      if (!known || (key != "proof" && key != "allow" && opts.contains(key))) invalid(opt)
       else opts(key) = v
     }
     if (valid && units.nonEmpty) {
@@ -52,15 +55,46 @@ private final class Check(options: List[String]) extends PluginPhase {
       if (opts.contains("status"))
         report.echo(s"DryScala ${ReleaseVersion.value} active on ${ordered.size} compilation unit(s)")
       Literals.check(ordered, opts.getOrElse("literals","reuse"), opts.getOrElse("registry","Constants"), collect)
-      Duplicates.check(ordered, proofs.toList, collect)
-      for ((id, message, at) <- findings.distinct.sortBy { case (code,msg,t) =>
+      Duplicates.check(ordered, proofs.toList, opts.contains("trivial"), collect)
+      val sorted = findings.distinct.sortBy { case (code,msg,t) =>
         (t.source.file.path,t.span.start,code,msg)
-      }) {
-        val line = s"[$id] $message"
-        if (opts.contains("error") || id == "DRY302" || id == "DRY303") report.error(line,at.sourcePos)
-        else report.warning(line,at.sourcePos)
+      }
+      val show = opts.contains("ids")
+      val reports = sorted.map { case (id, message, at) =>
+        val proof = id == "DRY302" || id == "DRY303"
+        val key = if (!proof && (show || allowed.nonEmpty)) token(id,message,at) else ""
+        (key, proof, s"[$id] $message", at)
+      }
+      val counts = reports.groupMapReduce(_._1)(_ => 1)(_ + _)
+      for (key <- allowed if counts.get(key) != Some(1))
+        report.error(s"[DRY001] Expected exactly one reviewable finding for $key. Run again with ids and no exceptions.")
+      for ((key, proof, line, at) <- reports) {
+        // Scala's reporter deduplicates positions using the current context's
+        // source. This phase visits multiple files in one run, so restore it.
+        val context = summon[Context].withSource(at.source)
+        val position = at.sourcePos.focus
+        val unique = key.nonEmpty && counts(key) == 1
+        if (unique && allowed(key)) report.echo(s"DryScala accepted $key",position)(using context)
+        else {
+          val text = if (show && unique) s"$line [allow=$key]" else line
+          if (opts.contains("error") || proof) report.error(text,position)(using context)
+          else report.warning(text,position)(using context)
+        }
       }
     }
     units
+  }
+
+  // Deliberately omit absolute paths so the same checkout works in CI.
+  // Only a unique match in the current compilation may be accepted.
+  private def token(id: String, message: String, at: tpd.Tree)(using Context): String = {
+    val p = at.sourcePos
+    val body = new String(at.source.content, at.span.start, at.span.end - at.span.start)
+    val fields = List(id, message, p.source.file.name, p.line.toString, p.column.toString,
+                      p.lineContent.stripLineEnd, body.replace("\r\n", "\n"))
+    val digest = java.security.MessageDigest.getInstance("SHA-256")
+    for (field <- fields)
+      digest.update((field.length.toString + ":" + field).getBytes(java.nio.charset.StandardCharsets.UTF_8))
+    id + "-" + digest.digest().take(16).map(b => f"$b%02x").mkString
   }
 }

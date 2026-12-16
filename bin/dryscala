@@ -6,13 +6,19 @@ unset CDPATH
 fail() { printf 'DryScala: %s\n' "$*" >&2; exit 2; }
 usage() {
     cat <<'HELP'
-Usage: dryscala <command> [inputs and Scala CLI options] [-- program arguments]
+Usage: dryscala <command> [review options] [inputs and Scala CLI options] [-- program arguments]
 
   check    Compile with findings as errors (default input is .)
   warn     Compile with reuse findings as warnings (default input is .)
   jvm      Check and run on the JVM
   native   Check and package a native executable (default output is bin/app)
   version  Verify the plugin checksum and print the release version
+
+Review options go immediately after the command.
+  --ids              Show a token for each uniquely identifiable finding
+  --allow=TOKEN      Accept exactly one reviewed finding (repeatable)
+  --methods-only     Skip literal and constant checks
+  --include-trivial  Include trivial copies and default argument getters
 
 JVM and Native default to main.scala when present, otherwise the current directory.
 Use . to compare all selected sources together. Requires Scala CLI on PATH.
@@ -64,6 +70,29 @@ if [[ $mode == version ]]; then
 fi
 command -v scala-cli >/dev/null 2>&1 || fail 'Put scala-cli on PATH or invoke this command through mise exec --.'
 
+# Review options are opt-in and can only precede Scala CLI arguments.
+literal_mode=reuse
+options=(--server=false --scala 3.3.7 --jvm 21 --workspace "$PWD"
+         "--scalac-option=-Xplugin:$jar"
+         --scalac-option=-Xplugin-require:dryscala
+         --scalac-option=-P:dryscala:status)
+while (( $# )); do
+    case $1 in
+        --methods-only) literal_mode=off ;;
+        --ids) options+=(--scalac-option=-P:dryscala:ids) ;;
+        --include-trivial) options+=(--scalac-option=-P:dryscala:trivial=include) ;;
+        --allow=*)
+            [[ $1 =~ ^--allow=DRY[0-9]{3}-[a-f0-9]{32}$ ]] || fail 'Expected a single token from --ids.'
+            option="--scalac-option=-P:dryscala:${1#--}"
+            for previous in "${options[@]}"; do
+                [[ $previous != "$option" ]] || fail 'Duplicate --allow token.'
+            done
+            options+=("$option") ;;
+        *) break ;;
+    esac
+    shift
+done
+
 # Never inspect or reinterpret application arguments after the separator.
 has_output=no
 for arg in "$@"; do
@@ -84,11 +113,7 @@ if [[ $# == 0 || ${1:-} == -- ]]; then
     set -- "$input" "$@"
 fi
 
-options=(--server=false --scala 3.3.7 --jvm 21 --workspace "$PWD"
-         "--scalac-option=-Xplugin:$jar"
-         --scalac-option=-Xplugin-require:dryscala
-         --scalac-option=-P:dryscala:status
-         --scalac-option=-P:dryscala:literals=reuse
+options+=("--scalac-option=-P:dryscala:literals=$literal_mode"
          --exclude 'opt/**' --exclude 'bin/**'
          --exclude 'vendor/.dryscala/**' --exclude 'vendor/dryscala/**' --exclude 'vendor/dryscala-*/**')
 if [[ $mode != warn ]]; then options+=(--scalac-option=-P:dryscala:error); fi
