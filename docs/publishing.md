@@ -141,3 +141,16 @@ Maintainers classify compatibility. CI validates stable X.Y.Z syntax, the matchi
 ## Recovery
 
 If checks fail, fix the cause and rerun CI. If a fix on main kept the pending version unchanged, use Actions → CI → Run workflow on main or `gh workflow run ci.yml --ref main`. An existing published release is never replaced. If a draft remains, inspect its assets and tag before removing an incomplete draft. If an existing tag points at a different commit, preserve it and choose a new version. Do not move published tags. For branch rule, token or organization restrictions, inspect the failed step and grant only the required access.
+
+## Optional macOS verification
+
+CI requires the Linux build, including Native tests, and publishes from the
+Linux artifacts. The **Verify** check gates releases. Keep it required in
+branch protection.
+
+To run additional macOS JVM checks, set the repository Actions variable
+`DRYSCALA_MACOS` to `true` under Settings → Secrets and variables → Actions
+→ Variables. Remove it or set it to `false` to disable the job. The optional
+job runs independently of Verify and Release, so its failure does not block
+publication. Remove any separately required macOS status check from branch
+protection if one was configured.

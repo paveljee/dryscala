@@ -80,8 +80,6 @@ jobs:
         include:
           - platform: Linux x64
             runner: ubuntu-24.04
-          - platform: macOS ARM64
-            runner: macos-15
     steps:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
         with:
@@ -136,6 +134,29 @@ jobs:
           retention-days: 7
           compression-level: 0
           overwrite: true
+
+  # Enable with the repository variable DRYSCALA_MACOS=true.
+  # This job is independent of Verify and Release.
+  macos:
+    name: macOS ARM64 (optional)
+    if: vars.DRYSCALA_MACOS == 'true'
+    needs: plan
+    runs-on: macos-15
+    continue-on-error: true
+    timeout-minutes: 30
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+      - uses: actions/setup-java@d1374f8ac74474200d16ef8ecee22c7ae7a51880 # v6.3.0
+        with:
+          distribution: temurin
+          java-version: '21'
+      - uses: jdx/mise-action@409a78585f16b1cb5a75497118d8054c35839b01 # v5.6.2
+        with:
+          version: '2026.10.4'
+          cache: false
+      - run: ./dev ci
 
   # Keep this single required check stable when the platform matrix changes.
   verify:

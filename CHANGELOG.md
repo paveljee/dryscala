@@ -2,6 +2,8 @@
 
 ## [2.1.0]
 
+- Require Linux for releases. macOS verification is opt-in through the `DRYSCALA_MACOS` repository variable and cannot block publication.
+
 - Add `--suite disclosed` and `--suite all` to the benchmark runner. Compile dependent modules separately. Use `--verify` to check counts and ordered findings against the published records.
 - Reproduce all 66 original findings and add 10 production roots from six projects with maintainer disclosures. We judged 34 of 78 new findings worth reviewing. An earlier Scalex revision supplied 21. Among the three projects explicitly described as vibe-coded, 4 of 7 findings warranted review.
 - Leave detection and blocking policies unchanged. Methods-only mode missed six useful literal matches in this sample.
