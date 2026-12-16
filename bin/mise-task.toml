@@ -1,0 +1,5 @@
+# Paste this task into the application's mise.toml. Replace any existing build task.
+[tasks.build]
+description = "DryScala checks, JVM execution and Native packaging"
+raw_args = true
+run = "bash vendor/.dryscala/bin/dryscala"

@@ -1,0 +1,13 @@
+[tools]
+scala-cli = "1.19.0"
+
+[tasks.build]
+run = "./dev build"
+[tasks.test]
+run = "./dev test"
+[tasks.ci]
+run = "./dev ci --native"
+[tasks.offline]
+run = "./dev --offline ci --native"
+[tasks.dist]
+run = "./dev dist"

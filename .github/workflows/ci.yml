@@ -1,0 +1,238 @@
+name: CI
+
+on:
+  pull_request:
+  merge_group:
+  push:
+    branches: [main]
+  workflow_dispatch:
+
+permissions:
+  contents: read
+
+# Cancel superseded PR checks. A main push may be the only commit changing VERSION.
+concurrency:
+  group: ci-${{ github.event.pull_request.number || github.run_id }}
+  cancel-in-progress: ${{ github.event_name == 'pull_request' }}
+
+defaults:
+  run:
+    shell: bash
+
+jobs:
+  plan:
+    name: Version and workflow checks
+    runs-on: ubuntu-24.04
+    timeout-minutes: 8
+    outputs:
+      tag: ${{ steps.version.outputs.tag }}
+      previous: ${{ steps.version.outputs.previous }}
+      publish: ${{ steps.version.outputs.publish }}
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+          fetch-depth: 0
+      - name: Check GitHub Actions syntax and inline shell
+        run: |
+          cd "$RUNNER_TEMP"
+          curl -fsSL --retry 3 -o actionlint.tgz \
+            https://github.com/rhysd/actionlint/releases/download/v1.7.12/actionlint_1.7.12_linux_amd64.tar.gz
+          echo '8aca8db96f1b94770f1b0d72b6dddcb1ebb8123cb3712530b08cc387b349a3d8  actionlint.tgz' | sha256sum -c -
+          tar -xzf actionlint.tgz actionlint
+          cd "$GITHUB_WORKSPACE"
+          "$RUNNER_TEMP/actionlint" .github/workflows/*.yml
+          shellcheck dev bin/dryscala tools/github.sh
+      - name: Check stable version and decide whether to release
+        id: version
+        env:
+          BEFORE: ${{ github.event.before }}
+        run: |
+          ./dev version-check
+          tag="v$(cat VERSION)"
+          previous=$(git tag --list --sort=-version:refname | awk '/^v[0-9]+\.[0-9]+\.[0-9]+$/ && !seen++')
+          if [[ -n "$previous" && "$tag" != "$previous" ]]; then
+            ./dev version-check "$previous"
+          fi
+          publish=false
+          if [[ "$GITHUB_REF" == refs/heads/main ]]; then
+            if [[ "$GITHUB_EVENT_NAME" == workflow_dispatch ]]; then
+              publish=true
+            elif [[ "$GITHUB_EVENT_NAME" == push ]]; then
+              if [[ "$BEFORE" =~ ^0+$ ]]; then
+                publish=true
+              else
+                changed=$(git diff --name-only "$BEFORE" "$GITHUB_SHA" -- VERSION)
+                if [[ -n "$changed" ]]; then publish=true; fi
+              fi
+            fi
+          fi
+          printf 'tag=%s\nprevious=%s\npublish=%s\n' "$tag" "$previous" "$publish" >> "$GITHUB_OUTPUT"
+
+  test:
+    name: ${{ matrix.platform }}
+    needs: plan
+    runs-on: ${{ matrix.runner }}
+    timeout-minutes: 30
+    strategy:
+      fail-fast: false
+      matrix:
+        include:
+          - platform: Linux x64
+            runner: ubuntu-24.04
+          - platform: macOS ARM64
+            runner: macos-15
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+      - uses: actions/setup-java@d1374f8ac74474200d16ef8ecee22c7ae7a51880 # v6.3.0
+        with:
+          distribution: temurin
+          java-version: '21'
+      - uses: jdx/mise-action@409a78585f16b1cb5a75497118d8054c35839b01 # v5.6.2
+        with:
+          version: '2026.10.4'
+          cache: false
+      - name: Test compiler and integrations
+        run: |
+          if [[ "$RUNNER_OS" == Linux ]]; then
+            ./dev ci --native
+          else
+            ./dev ci
+          fi
+      - name: Rebuild from local dependencies and compare with the tested JAR
+        run: |
+          ./dev --offline build
+          cmp lib/dryscala.jar "dist/dryscala-$(cat VERSION).jar"
+      - name: Verify Linux-built release files
+        if: runner.os == 'Linux'
+        run: |
+          version=$(cat VERSION)
+          cd dist
+          sha256sum --strict -c SHA256SUMS
+          for asset in "dryscala-$version.jar" "dryscala-$version.tgz" "dryscala-$version-dropin.tgz"; do
+            test -s "$asset"
+          done
+      - name: Extract the selected changelog entry
+        if: runner.os == 'Linux' && needs.plan.outputs.publish == 'true'
+        run: |
+          awk -v heading="## [$(cat VERSION)]" '
+            /^## / { include = $0 == heading; next }
+            include { print }
+          ' CHANGELOG.md > dist/notes.md
+          grep -q '[^[:space:]]' dist/notes.md
+      - name: Stage release files
+        if: runner.os == 'Linux' && needs.plan.outputs.publish == 'true'
+        uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
+        with:
+          name: release-${{ github.run_id }}
+          path: |
+            dist/*.jar
+            dist/*.tgz
+            dist/SHA256SUMS
+            dist/notes.md
+          if-no-files-found: error
+          retention-days: 7
+          compression-level: 0
+          overwrite: true
+
+  # Keep this single required check stable when the platform matrix changes.
+  verify:
+    name: Verify
+    if: always()
+    needs: [plan, test]
+    runs-on: ubuntu-24.04
+    timeout-minutes: 3
+    permissions: {}
+    steps:
+      - name: Require every prerequisite
+        env:
+          PLAN: ${{ needs.plan.result }}
+          TEST: ${{ needs.test.result }}
+        run: test "$PLAN" = success && test "$TEST" = success
+
+  # No checkout, build steps or project code run with publishing credentials.
+  release:
+    name: Release
+    needs: [plan, verify]
+    if: >-
+      needs.plan.outputs.publish == 'true' && needs.verify.result == 'success' &&
+      github.ref == 'refs/heads/main' &&
+      (github.event_name == 'push' || github.event_name == 'workflow_dispatch') &&
+      (github.repository == 'paveljee/dryscala' || vars.DRYSCALA_PUBLISH == 'true')
+    concurrency:
+      group: dryscala-publication
+      cancel-in-progress: false
+    runs-on: ubuntu-24.04
+    timeout-minutes: 10
+    permissions:
+      contents: write
+      attestations: write
+      id-token: write
+    env:
+      TAG: ${{ needs.plan.outputs.tag }}
+    steps:
+      - name: Refuse moved tags, stale runs and replacement releases
+        id: guard
+        env:
+          GH_TOKEN: ${{ github.token }}
+          PREVIOUS: ${{ needs.plan.outputs.previous }}
+        run: |
+          [[ "$TAG" =~ ^v[0-9]+\.[0-9]+\.[0-9]+$ ]]
+          gh api --paginate "repos/$GITHUB_REPOSITORY/tags?per_page=100" \
+            --jq '.[] | [.name, .commit.sha] | @tsv' > "$RUNNER_TEMP/tags"
+          current=$(awk -v t="$TAG" '$1 == t { print $2 }' "$RUNNER_TEMP/tags")
+          latest=$(cut -f1 "$RUNNER_TEMP/tags" | sort -Vr | awk '/^v[0-9]+\.[0-9]+\.[0-9]+$/ && !seen++')
+          if [[ "$latest" != "$PREVIOUS" && "$latest" != "$TAG" ]]; then
+            echo "::error::A different version was released during CI. Re-run from main."
+            exit 1
+          fi
+          if [[ -n "$current" && "$current" != "$GITHUB_SHA" ]]; then
+            echo "::error::$TAG points to a different commit. A new release needs a version bump."
+            exit 1
+          fi
+          gh api --paginate "repos/$GITHUB_REPOSITORY/releases?per_page=100" \
+            --jq '.[] | [.tag_name, .draft] | @tsv' > "$RUNNER_TEMP/releases"
+          status=$(awk -v t="$TAG" '$1 == t { print $2 }' "$RUNNER_TEMP/releases")
+          case "$status" in
+            false) echo "$TAG was already published." ;;
+            '') echo 'publish=true' >> "$GITHUB_OUTPUT" ;;
+            *) echo "::error::Inspect the existing draft for $TAG before retrying."; exit 1 ;;
+          esac
+          if [[ -z "$current" ]]; then echo 'create_tag=true' >> "$GITHUB_OUTPUT"; fi
+      - uses: actions/download-artifact@9000827ccba6bdab643e8b6fd33ac0654aef8333 # v8.0.2
+        if: steps.guard.outputs.publish == 'true'
+        with:
+          name: release-${{ github.run_id }}
+          path: dist
+          digest-mismatch: error
+      - name: Verify the exact release asset set
+        if: steps.guard.outputs.publish == 'true'
+        working-directory: dist
+        run: |
+          version=${TAG#v}
+          mv notes.md "$RUNNER_TEMP/notes.md"
+          sha256sum "dryscala-$version.jar" "dryscala-$version.tgz" "dryscala-$version-dropin.tgz" \
+            | LC_ALL=C sort > "$RUNNER_TEMP/expected"
+          LC_ALL=C sort SHA256SUMS | diff -u "$RUNNER_TEMP/expected" -
+      - name: Attest the binaries, archives and checksums
+        if: steps.guard.outputs.publish == 'true' && !github.event.repository.private
+        uses: actions/attest@1e69f48acb82d1966a394da916b4c1698aa569d6 # v4.2.2
+        with:
+          subject-path: dist/*
+      - name: Publish once from the verified commit
+        if: steps.guard.outputs.publish == 'true'
+        env:
+          GH_TOKEN: ${{ github.token }}
+          CREATE_TAG: ${{ steps.guard.outputs.create_tag }}
+        working-directory: dist
+        run: |
+          version=${TAG#v}
+          if [[ "$CREATE_TAG" == true ]]; then
+            gh api --method POST "repos/$GITHUB_REPOSITORY/git/refs" \
+              -f ref="refs/tags/$TAG" -f sha="$GITHUB_SHA" --silent
+          fi
+          gh release create "$TAG" --repo "$GITHUB_REPOSITORY" --verify-tag --target "$GITHUB_SHA" \
+            --title "DryScala $TAG" --notes-file "$RUNNER_TEMP/notes.md" \
+            "dryscala-$version.jar" "dryscala-$version.tgz" "dryscala-$version-dropin.tgz" SHA256SUMS

@@ -1,0 +1,16 @@
+/.dryscala-local/
+/.dryscala-archives/
+/dist/
+/lib/
+/build/
+.bsp/
+.scala-build/
+.metals/
+.bloop/
+__pycache__/
+*.pyc
+.DS_Store
+.idea/
+.vscode/
+
+/MANIFEST.sha256

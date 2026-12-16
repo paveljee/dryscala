@@ -1,0 +1,24 @@
+name: Unexpected diagnostic or missed reuse
+description: Report a minimal case and what you expected.
+body:
+  - type: textarea
+    id: source
+    attributes:
+      label: Minimal Scala example
+      description: Remove private code and credentials. Use private reporting for security issues.
+      render: scala
+    validations:
+      required: true
+  - type: textarea
+    id: result
+    attributes:
+      label: Expected and actual result
+      description: Include the command, diagnostic code and existing definition if relevant.
+    validations:
+      required: true
+  - type: input
+    id: versions
+    attributes:
+      label: DryScala, Scala CLI, Scala, Java and OS versions
+    validations:
+      required: true

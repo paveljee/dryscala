@@ -1,0 +1,113 @@
+#!/usr/bin/env bash
+# Run in the application's working directory. Only plugin paths are relative to this file.
+set -euo pipefail
+unset CDPATH
+
+fail() { printf 'DryScala: %s\n' "$*" >&2; exit 2; }
+usage() {
+    cat <<'HELP'
+Usage: dryscala <command> [inputs and Scala CLI options] [-- program arguments]
+
+  check    Compile with findings as errors (default input is .)
+  warn     Compile with reuse findings as warnings (default input is .)
+  jvm      Check and run on the JVM
+  native   Check and package a native executable (default output is bin/app)
+  version  Verify the plugin checksum and print the release version
+
+JVM and Native default to main.scala when present, otherwise the current directory.
+Use . to compare all selected sources together. Requires Scala CLI on PATH.
+The wrapper selects Scala 3.3.7 and Java 21 with the compiler server disabled.
+Set DRYSCALA_OFFLINE=1 to use Scala CLI's local caches for dependency resolution.
+
+Examples:
+  dryscala check .
+  dryscala jvm . -M main -- help
+  dryscala native main.scala -o bin/app --force
+HELP
+}
+
+mode=${1:-}
+case "$mode" in
+    -h|--help|help) usage; exit 0 ;;
+    check|warn|jvm|native|version) shift ;;
+    -V|--version) mode=version; shift ;;
+    *) usage >&2; exit 2 ;;
+esac
+
+# Resolve symlinks without relying on GNU readlink -f or a system Java installation.
+script=${BASH_SOURCE[0]}
+while [[ -L $script ]]; do
+    target=$(readlink "$script")
+    case "$target" in
+        /*) script=$target ;;
+        *) script=$(dirname "$script")/$target ;;
+    esac
+done
+home=$(cd "$(dirname "$script")/.." && pwd -P)
+jar="$home/lib/dryscala.jar"
+[[ -f $jar && -r $jar && -r $jar.sha256 && -r $home/VERSION ]] ||
+    fail 'Missing release files. Extract the complete drop-in or build DryScala from source.'
+cmp -s "$home/VERSION" "$home/lib/VERSION" ||
+    fail 'The prebuilt JAR belongs to a different release. Run ./dev build or restore the whole drop-in.'
+read -r expected filename < "$jar.sha256" || fail 'Unreadable JAR checksum.'
+[[ $filename == dryscala.jar && $expected =~ ^[0-9a-f]{64}$ ]] || fail 'Invalid JAR checksum file.'
+if command -v sha256sum >/dev/null 2>&1; then
+    digest=$(sha256sum < "$jar")
+else
+    digest=$(shasum -a 256 < "$jar")
+fi
+[[ ${digest%% *} == "$expected" ]] || fail 'JAR checksum mismatch. Restore the original release.'
+if [[ $mode == version ]]; then
+    [[ $# == 0 ]] || fail 'version takes no arguments.'
+    printf 'DryScala %s\n' "$(cat "$home/VERSION")"
+    exit 0
+fi
+command -v scala-cli >/dev/null 2>&1 || fail 'Put scala-cli on PATH or invoke this command through mise exec --.'
+
+# Never inspect or reinterpret application arguments after the separator.
+has_output=no
+for arg in "$@"; do
+    case "$arg" in
+        --) break ;;
+        -o|--output|--output=*|-o=*) has_output=yes ;;
+        --server=false) ;;
+        --server|--server=*|--compilation-server|--compilation-server=*|--bloop|--bloop=*|\
+        --scala|--scala=*|--scala-version|--scala-version=*|-S|-S=*|-S[0-9]*|--jvm|--jvm=*|\
+        *-Xplugin-disable*|*-Yskip*|*-Ystop-before*|*-Ystop-after*|*-P:dryscala:literals=*)
+            fail "This option conflicts with the required compiler settings: $arg" ;;
+    esac
+done
+
+if [[ $# == 0 || ${1:-} == -- ]]; then
+    input=.
+    if [[ ( $mode == jvm || $mode == native ) && -f main.scala ]]; then input=main.scala; fi
+    set -- "$input" "$@"
+fi
+
+options=(--server=false --scala 3.3.7 --jvm 21 --workspace "$PWD"
+         "--scalac-option=-Xplugin:$jar"
+         --scalac-option=-Xplugin-require:dryscala
+         --scalac-option=-P:dryscala:status
+         --scalac-option=-P:dryscala:literals=reuse
+         --exclude 'opt/**' --exclude 'bin/**'
+         --exclude 'vendor/.dryscala/**' --exclude 'vendor/dryscala/**' --exclude 'vendor/dryscala-*/**')
+if [[ $mode != warn ]]; then options+=(--scalac-option=-P:dryscala:error); fi
+
+cli=(scala-cli)
+case ${DRYSCALA_OFFLINE:-0} in
+    0) if [[ $mode == native ]]; then cli+=(--power); fi ;;
+    1) cli+=(--power); options+=(--offline) ;;
+    *) fail 'DRYSCALA_OFFLINE must be 0 or 1.' ;;
+esac
+
+case "$mode" in
+    check|warn) exec "${cli[@]}" compile "${options[@]}" "$@" ;;
+    jvm)        exec "${cli[@]}" run "${options[@]}" "$@" ;;
+    native)
+        if [[ $has_output == no ]]; then
+            mkdir -p bin
+            options+=(-o bin/app)
+        fi
+        exec "${cli[@]}" package "${options[@]}" --native --native-mode release-size "$@"
+        ;;
+esac

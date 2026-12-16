@@ -1,0 +1,5 @@
+"""Pinned compiler and release tools. The public plugin uses compiler internals."""
+CLI = "1.19.0"
+MISE = "2026.10.4"
+SCALA = "3.3.7"
+JVM = "21"

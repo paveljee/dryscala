@@ -1,0 +1,29 @@
+#!/usr/bin/env python3
+"""Run the archived mise against the local Scala CLI without auto-installing."""
+import os
+import subprocess
+import sys
+
+from offline import BIN, HOME, MISE_ENV, ROOT, check_binary
+from toolchain import CLI
+
+os.chdir(ROOT)
+mise = BIN / "mise"
+for program in (mise, BIN / "scala-cli"):
+    check_binary(program, program.name)
+
+os.environ.update(MISE_ENV, DRYSCALA_HOME=str(HOME), DRYSCALA_OFFLINE="1",
+                  PATH=str(BIN) + os.pathsep + os.environ["PATH"])
+for name in ("data", "cache", "state", "config"):
+    os.environ[f"MISE_{name.upper()}_DIR"] = str(HOME / "mise" / name)
+for key, folder in (("CACHE", "cache"), ("ARCHIVE_CACHE", "archives"), ("JVM_CACHE", "jvm")):
+    os.environ[f"COURSIER_{key}"] = str(HOME / "coursier" / folder)
+
+# Create the absolute link after transfer. Reserve this directory for the snapshot.
+link = HOME / "mise" / "data" / "installs" / "scala-cli" / CLI
+if not link.is_symlink() or link.resolve() != BIN:
+    if link.exists() and not link.is_symlink():
+        raise SystemExit(f"Refusing to replace a local installation: {link}")
+    subprocess.run([str(mise), "--no-config", "link", "--force", f"scala-cli@{CLI}", str(BIN)], check=True)
+
+os.execv(mise, [str(mise), *sys.argv[1:]])
